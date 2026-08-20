@@ -1,20 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Load optional Cloudflare/site environment configuration
-if [ -f "$SCRIPT_DIR/sites-env.sh" ]; then
-  source "$SCRIPT_DIR/sites-env.sh"
+if [[ "${SITES_ENV_READY:-}" != "1" ]]; then
+  exec "${script_dir}/sites-env.sh" -- "$0" "$@"
 fi
 
-# Run the project build using the configured framework command.
-# This script is called from package.json build.
-if command -v vinext >/dev/null 2>&1; then
-  vinext build
-elif [ -f "node_modules/.bin/vinext" ]; then
-  ./node_modules/.bin/vinext build
-else
-  echo "Error: vinext build tool was not found."
-  exit 1
+command -v timeout || {
+  echo "build-verified.sh requires GNU timeout." >&2
+  exit 69
+}
+
+vinext="${SITES_PROJECT_ROOT}/node_modules/.bin/vinext"
+if [[ ! -x "${vinext}" ]]; then
+  echo "vinext is unavailable. Run npm run install:ci and wait for it to finish before building." >&2
+  exit 69
 fi
+
+echo "Running bounded vinext build..."
+timeout \
+  --signal=TERM \
+  --kill-after="${SITES_BUILD_KILL_AFTER:-10s}" \
+  "${SITES_BUILD_TIMEOUT:-3m}" \
+  "${vinext}" build
+
+"${script_dir}/validate-artifact.sh"
